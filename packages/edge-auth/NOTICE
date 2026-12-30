@@ -1,0 +1,4 @@
+@immediately-run/edge-auth
+
+src/sshsig.ts is copied from Baton (https://github.com/immediately-run/baton),
+Copyright 2026 Peter Neumark, Apache License 2.0, and changed.
