@@ -70,7 +70,7 @@ describe('over HTTP, for the backend', () => {
     const { token } = await serviceToken('backend', 'readAccount', 'google:1');
     expect(await serviceCall('nothing', 'readAccount', { on: 'google:1' })).toMatchObject({ status: 403 });
     expect(await serviceCall(token, 'readAccount', { on: 'google:2' })).toMatchObject({ status: 403, body: { error: 'forbidden' } });
-    expect((await serviceCall(token, 'readAccount', {})).status).toBe(400);
+    expect((await serviceCall(token, 'readAccount', {})).status).toBe(403);
     for (const act of ['endAll', 'constructor', 'provision']) {
       expect((await serviceCall((await serviceToken('backend', act, 'google:1')).token, act, { on: 'google:1' })).status, act).toBe(403);
     }

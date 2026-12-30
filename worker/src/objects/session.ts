@@ -36,6 +36,12 @@ export type SessionVerbs = {
   use(sid: string, hash: string): SessionInfo | null;
   /** The same, for a new access token. With `renewed`, the browser gets the cookie with the next id. */
   renew(sid: string, hash: string, nextHash: string): { session: SessionInfo; renewed: boolean; issuedAt: number } | null;
+  /** The same, for a page that may change nothing (§10.1). */
+  look(sid: string, hash: string): SessionInfo | null;
+  /** For a token without the cookie: the CLI's (§10.1). */
+  issue(sid: string): { session: SessionInfo; issuedAt: number } | null;
+  /** Open a session for somebody who signed in to Firebase at `authTime`, in seconds (§9.1). */
+  migrate(sid: string, hash: string, by: SignedInWith, authTime: number): SessionInfo | null;
   status(sid: string): { live: boolean; epoch: number };
   end(sid: string, reason: EndReason): void;
   endAll(reason: EndReason): void;
@@ -96,6 +102,23 @@ export class SessionObject extends SealedObject<SessionVerbs> {
     return this.sql.exec<{ seconds: number }>('SELECT seconds FROM epoch').toArray()[0]?.seconds ?? 0;
   }
 
+  /** A token from the second in which a session ended counts as one from before. */
+  get #issuedAt(): number {
+    return Math.max(Math.floor(Date.now() / 1000), this.#epoch + 1);
+  }
+
+  #begin(sid: string, hash: string, by: SignedInWith): SessionInfo {
+    const now = Date.now();
+    this.sql.exec('DELETE FROM session WHERE renewed_at <= ? OR began_at <= ?', now - IDLE_MS, now - LONGEST_MS);
+    const row = this.sql
+      .exec<Row>(
+        'INSERT INTO session (sid, hash, changed_at, used, provider, provider_user_id, login, began_at, renewed_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?) RETURNING *',
+        sid, hash, now, by.provider, by.providerUserId, by.login, now, now,
+      )
+      .one();
+    return infoOf(row);
+  }
+
   #end(sids: string[], reason: EndReason): void {
     const now = Date.now();
     const uid = this.subject();
@@ -112,17 +135,7 @@ export class SessionObject extends SealedObject<SessionVerbs> {
   }
 
   protected readonly verbs: SessionVerbs = {
-    open: (sid, hash, by) => {
-      const now = Date.now();
-      this.sql.exec('DELETE FROM session WHERE renewed_at <= ? OR began_at <= ?', now - IDLE_MS, now - LONGEST_MS);
-      const row = this.sql
-        .exec<Row>(
-          'INSERT INTO session (sid, hash, changed_at, used, provider, provider_user_id, login, began_at, renewed_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?) RETURNING *',
-          sid, hash, now, by.provider, by.providerUserId, by.login, now, now,
-        )
-        .one();
-      return infoOf(row);
-    },
+    open: (sid, hash, by) => this.#begin(sid, hash, by),
 
     use: (sid, hash) => {
       const found = this.#open(sid, hash);
@@ -138,9 +151,21 @@ export class SessionObject extends SealedObject<SessionVerbs> {
       if (renewed && found.is === 'current') {
         row = this.sql.exec<Row>('UPDATE session SET before = hash, hash = ?, changed_at = ?, renewed_at = ?, used = 0 WHERE sid = ? AND hash = ? RETURNING *', nextHash, now, now, sid, hash).one();
       }
-      // A token from the second in which a session ended counts as one from before.
-      return { session: infoOf(row), renewed, issuedAt: Math.max(Math.floor(now / 1000), this.#epoch + 1) };
+      return { session: infoOf(row), renewed, issuedAt: this.#issuedAt };
     },
+
+    look: (sid, hash) => {
+      const row = this.#find(sid);
+      return row && (row.hash === hash || row.before === hash) ? infoOf(row) : null;
+    },
+
+    issue: (sid) => {
+      const row = this.#find(sid);
+      return row && { session: infoOf(row), issuedAt: this.#issuedAt };
+    },
+
+    // While Firebase hasn't heard that a session ended, a sign-in from before would bring it back.
+    migrate: (sid, hash, by, authTime) => (authTime <= this.#epoch || this.#owed.waiting ? null : this.#begin(sid, hash, by)),
 
     status: (sid) => ({ live: this.#find(sid) !== null, epoch: this.#epoch }),
 

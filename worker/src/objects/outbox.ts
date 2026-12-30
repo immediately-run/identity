@@ -17,6 +17,10 @@ export class Outbox<Body> {
     this.ctx.storage.sql.exec('INSERT INTO outbox (due_at, body) VALUES (?, ?)', dueAt, JSON.stringify(body));
   }
 
+  get waiting(): boolean {
+    return this.ctx.storage.sql.exec('SELECT 1 FROM outbox LIMIT 1').toArray().length > 0;
+  }
+
   /** Set the alarm for the next call that is due. */
   async schedule(): Promise<void> {
     const { due } = this.ctx.storage.sql.exec<{ due: number | null }>('SELECT min(due_at) AS due FROM outbox').one();

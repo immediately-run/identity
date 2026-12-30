@@ -12,7 +12,7 @@ preview_urls = false
 # Inherited by every environment.
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["SessionObject", "DirectoryObject", "LimiterObject"]
+new_sqlite_classes = ["SessionObject", "DirectoryObject", "LimiterObject", "RolesObject", "OnceObject"]
 
 [[durable_objects.bindings]]
 name = "SESSION"
@@ -26,6 +26,14 @@ class_name = "DirectoryObject"
 name = "LIMITER"
 class_name = "LimiterObject"
 
+[[durable_objects.bindings]]
+name = "ROLES"
+class_name = "RolesObject"
+
+[[durable_objects.bindings]]
+name = "ONCE"
+class_name = "OnceObject"
+
 [vars]
 JURISDICTION = ""
 ORIGIN = "https://immediately.test"
@@ -33,6 +41,10 @@ REDIRECT_ORIGINS = ["https://immediately.test"]
 BACKEND_URL = "https://backend.test"
 CALLER_KEYS = {}
 OTHER_USER_KEYS = []
+ENVIRONMENT = "test"
+OWNER_KEYS = []
+ATTEST_HOSTNAME = "attest.test"
+ACCESS = { issuer = "", audience = "", emails = [], keys = [] }
 
 [env.staging]
 name = "identity-staging"
@@ -60,14 +72,26 @@ class_name = "DirectoryObject"
 name = "LIMITER"
 class_name = "LimiterObject"
 
+[[env.staging.durable_objects.bindings]]
+name = "ROLES"
+class_name = "RolesObject"
+
+[[env.staging.durable_objects.bindings]]
+name = "ONCE"
+class_name = "OnceObject"
+
 [env.staging.vars]
 JURISDICTION = "eu"
 ORIGIN = "https://staging.immediately.run"
 REDIRECT_ORIGINS = ["https://staging.immediately.run", "https://local.immediately.run"]
-# The operator fills these in: the backend's own address, and the public key of each caller.
+# The operator fills in what is empty (README.md).
 BACKEND_URL = ""
 CALLER_KEYS = {}
 OTHER_USER_KEYS = []
+ENVIRONMENT = "staging"
+OWNER_KEYS = []
+ATTEST_HOSTNAME = ""
+ACCESS = { issuer = "", audience = "", emails = [], keys = [] }
 
 [env.production]
 name = "identity"
@@ -94,6 +118,14 @@ class_name = "DirectoryObject"
 name = "LIMITER"
 class_name = "LimiterObject"
 
+[[env.production.durable_objects.bindings]]
+name = "ROLES"
+class_name = "RolesObject"
+
+[[env.production.durable_objects.bindings]]
+name = "ONCE"
+class_name = "OnceObject"
+
 [env.production.vars]
 JURISDICTION = "eu"
 ORIGIN = "https://immediately.run"
@@ -101,3 +133,7 @@ REDIRECT_ORIGINS = ["https://immediately.run"]
 BACKEND_URL = ""
 CALLER_KEYS = {}
 OTHER_USER_KEYS = []
+ENVIRONMENT = "production"
+OWNER_KEYS = []
+ATTEST_HOSTNAME = ""
+ACCESS = { issuer = "", audience = "", emails = [], keys = [] }

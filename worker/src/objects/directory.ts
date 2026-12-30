@@ -46,9 +46,29 @@ export type DirectoryVerbs = {
   unlink(secondary: string, primary: string): Promise<OrUnavailable<'unlinked' | 'not_linked'>>;
   /** Count one question about a handle. */
   takeLookup(uid: string): { allowed: boolean; retryAfter: number };
-  /** Move on to a later phase. False if that would be a step back. */
-  setPhase(phase: Phase): boolean;
+  /** The first copy of Firestore's rows. Only an empty directory takes it. */
+  importAll(rows: ImportRows): ImportReport | 'refused';
+  /** Add what is missing, and change nothing that is there. Links only before the switch. */
+  importMissing(rows: ImportRows): ImportReport | 'refused';
+  /** Move on to the next phase, or stay. `complete` needs an account for every uid with data. */
+  setPhase(phase: Phase, uidsWithData: string[]): { phase: Phase; withoutAccount: string[]; linked: string[] };
+  /** Everything, one page at a time. `after` is the last uid of the page before. */
+  exportPage(what: 'accounts' | 'links', after: string): { rows: unknown[]; phase: Phase; seq: number };
 };
+
+export interface ImportRows {
+  accounts: { uid: string; createdAtMs: number }[];
+  links: { secondaryUid: string; primaryUid: string; createdAtMs: number }[];
+}
+
+export interface ImportReport {
+  accounts: number;
+  links: number;
+  /** Rows that don't fit what is here. Nothing was written for them, and the owner has to decide. */
+  conflicts: { uid: string; why: 'linked-away' | 'link_already_bound' | 'link_conflict' | 'invalid_link' }[];
+}
+
+const EXPORT_PAGE = 1_000;
 
 type Change = Extract<SecurityEvent, { kind: 'identity:directory-changed' }>['change'];
 type Made = { change: Change; uid: string; other: string | null; seq: number; at: number };
@@ -110,6 +130,27 @@ export class DirectoryObject extends SealedObject<DirectoryVerbs> {
   #change(change: Change, uid: string, other: string | null): Made {
     const { seq } = this.sql.exec<{ seq: number }>('UPDATE state SET seq = seq + 1 RETURNING seq').one();
     return { change, uid, other, seq, at: Date.now() };
+  }
+
+  /** The importer isn't a user's change, so it has no numbered event: the export and the backup have its rows. */
+  #insert({ accounts, links }: ImportRows): ImportReport {
+    const report: ImportReport = { accounts: 0, links: 0, conflicts: [] };
+    return this.ctx.storage.transactionSync(() => {
+      for (const { secondaryUid, primaryUid, createdAtMs } of links) {
+        const why = this.#refusal(secondaryUid, primaryUid);
+        if (why === 'linked') continue;
+        if (why) report.conflicts.push({ uid: secondaryUid, why: why as 'link_conflict' });
+        else report.links += this.sql.exec('INSERT INTO link VALUES (?, ?, ?)', secondaryUid, primaryUid, createdAtMs).rowsWritten > 0 ? 1 : 0;
+      }
+      for (const { uid, createdAtMs } of accounts) {
+        if (this.#linkedTo(uid)) report.conflicts.push({ uid, why: 'linked-away' });
+        else if (!this.#has('SELECT 1 FROM account WHERE uid = ?', uid)) {
+          this.sql.exec('INSERT INTO account VALUES (?, ?)', uid, createdAtMs);
+          report.accounts++;
+        }
+      }
+      return report;
+    });
   }
 
   async #recordChange(made: Made): Promise<void> {
@@ -206,11 +247,37 @@ export class DirectoryObject extends SealedObject<DirectoryVerbs> {
       return { allowed: true, retryAfter: 0 };
     },
 
-    setPhase: (phase) => {
-      const [from, to] = [PHASES.indexOf(this.#phase), PHASES.indexOf(phase)];
-      if (to < from) return false;
-      this.sql.exec('UPDATE state SET phase = ?', phase);
-      return true;
+    importAll: (rows) => {
+      const isEmpty = !this.#has('SELECT 1 FROM account LIMIT 1') && !this.#has('SELECT 1 FROM link LIMIT 1');
+      return this.#phase === 'importing' && isEmpty ? this.#insert(rows) : 'refused';
+    },
+
+    importMissing: (rows) => {
+      const phase = this.#phase;
+      // A link that isn't here after the switch may have been removed here. Its old row must not bring it back.
+      if (phase === 'complete' || (phase === 'switched' && rows.links.length > 0)) return 'refused';
+      return this.#insert(rows);
+    },
+
+    setPhase: (phase, uidsWithData) => {
+      const step = PHASES.indexOf(phase) - PHASES.indexOf(this.#phase);
+      const withoutAccount: string[] = [];
+      const linked: string[] = [];
+      for (const uid of phase === 'complete' ? uidsWithData : []) {
+        if (this.#linkedTo(uid)) linked.push(uid);
+        else if (!this.#has('SELECT 1 FROM account WHERE uid = ?', uid)) withoutAccount.push(uid);
+      }
+      if (step === 1 && withoutAccount.length === 0) this.sql.exec('UPDATE state SET phase = ?', phase);
+      return { phase: this.#phase, withoutAccount, linked };
+    },
+
+    exportPage: (what, after) => {
+      const query =
+        what === 'accounts'
+          ? 'SELECT uid, created_at AS createdAtMs FROM account WHERE uid > ? ORDER BY uid LIMIT ?'
+          : 'SELECT secondary AS secondaryUid, primary_uid AS primaryUid, created_at AS createdAtMs FROM link WHERE secondary > ? ORDER BY secondary LIMIT ?';
+      const { phase, seq } = this.sql.exec<{ phase: Phase; seq: number }>('SELECT phase, seq FROM state').one();
+      return { rows: this.sql.exec(query, after, EXPORT_PAGE).toArray(), phase, seq };
     },
   };
 

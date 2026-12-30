@@ -3,6 +3,10 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import type { Outcome } from '@immediately-run/edge-auth';
 import * as accounts from './accounts';
+import { admin } from './admin';
+import * as attest from './attest';
+import * as ci from './ci';
+import * as cli from './cli';
 import { CLEAR_COOKIE, hashOf, nextOf, readCookie, setCookie } from './cookie';
 import type { Env } from './env';
 import { bearerOf, bodyOf, json, limit, mustBeJson, mustComeFromPage, orUnavailable, refusalResponse, refuse, Refusal } from './http';
@@ -14,11 +18,13 @@ import { getProvider, PROVIDERS } from './providers/registry';
 import { AuthError, type PublicClientConfig } from './providers/types';
 import { answer } from './services';
 import { type Caller, mustHaveApiToken, mustHaveSession } from './session';
-import { callback, state } from './signIn';
+import { callback, migrate, state } from './signIn';
 import { AUDIENCES, type Audience, mintToken } from './tokens';
 
 export { DirectoryObject } from './objects/directory';
 export { LimiterObject } from './objects/limiter';
+export { OnceObject } from './objects/once';
+export { RolesObject } from './objects/roles';
 export { SessionObject } from './objects/session';
 
 /**
@@ -33,6 +39,10 @@ export class Internal extends WorkerEntrypoint<Env> {
 
   sessionLive(token: string): Promise<Outcome<{ answer: string }>> {
     return answer(this.env, token, { act: 'sessionLive', on: { from: 'token' } });
+  }
+
+  ciVersion(token: string): Promise<Outcome<{ answer: string }>> {
+    return answer(this.env, token, { act: 'ciVersion', on: null });
   }
 
   readAccount(token: string): Promise<Outcome<{ answer: string }>> {
@@ -65,15 +75,35 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (url.host !== new URL(env.ORIGIN).host) return notFound;
 
   if (request.method === 'GET') {
-    // Neither changes anything or says anything about the caller.
+    // None of these changes anything.
     if (url.pathname === '/_identity/v1/providers') return providers(env);
     if (url.pathname === '/_identity/.well-known/jwks.json') return jwks(env);
+    if (url.pathname === '/_identity/v1/cli/authorize') return cli.authorize(request, env);
     return notFound;
   }
   if (request.method !== 'POST') return notFound;
 
-  const internal = /^\/_identity\/internal\/v1\/([A-Za-z:]+)$/.exec(url.pathname)?.[1];
+  const internal = /^\/_identity\/internal\/v1\/([A-Za-z:-]+)$/.exec(url.pathname)?.[1];
   if (internal) return serviceCall(request, env, internal);
+
+  const adminAct = /^\/_identity\/admin\/v1\/([a-z-]+)$/.exec(url.pathname)?.[1];
+  if (adminAct) {
+    mustBeJson(request);
+    return admin(request, env, adminAct);
+  }
+
+  // Programs call these two. They have no origin, and no cookie is read.
+  const program = { '/_identity/v1/cli/token': cli.token, '/_identity/v1/ci/token': ci.token }[url.pathname];
+  if (program) {
+    mustBeJson(request);
+    return program(request, env);
+  }
+
+  const attestation = { '/_attest/v1/nonce': attest.nonce, '/_attest/v1/token': attest.token }[url.pathname];
+  if (attestation) {
+    mustComeFromPage(request, env);
+    return attestation(request, env);
+  }
 
   const path = /^\/_identity\/v1\/([a-z/]+)$/.exec(url.pathname)?.[1];
   if (!path) return notFound;
@@ -107,6 +137,8 @@ const PROVIDER_ROUTES: Record<string, (request: Request, env: Env, slug: string)
 const ROUTES: Record<string, (request: Request, env: Env) => Promise<Response>> = {
   token,
   'session/logout': logout,
+  'session/migrate': migrate,
+  'cli/approve': cli.approve,
   'google/renew': renewGoogle,
 
   async links(request, env) {
@@ -197,10 +229,13 @@ async function jwks(env: Env): Promise<Response> {
   return json({ keys: userJwks.map((jwk, i) => ({ ...jwk, kid: kids[i], alg: 'ES256', use: 'sig' })) }, { 'Cache-Control': 'public, max-age=300' });
 }
 
+/** The importer sends every account at once. An object takes 32 MiB in one call. */
+const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
+
 async function serviceCall(request: Request, env: Env, act: string): Promise<Response> {
   mustBeJson(request);
-  const { on, request: received, userToken } = await bodyOf(request);
-  if (typeof on !== 'string') throw refuse('invalid');
+  const { on = null, request: received, userToken } = await bodyOf(request, act.startsWith('import-') ? MAX_IMPORT_BYTES : undefined);
+  if (on !== null && typeof on !== 'string') throw refuse('invalid');
   const outcome = await answer(env, bearerOf(request), { act, on, userToken, request: received as Record<string, unknown> });
   if (outcome.ok) return json({ answer: outcome.answer });
   throw refuse(outcome.error === 'attest-required' ? 'forbidden' : outcome.error, outcome.error === 'unavailable' ? outcome.retryAfter : undefined);

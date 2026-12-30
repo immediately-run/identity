@@ -29,9 +29,11 @@ export async function nextOf(env: Env, { uid, sid, id }: OpenCookie): Promise<Op
   return { uid, sid, id: await macOf(await sessionKey(env), NEXT_ID, [sid, id]) };
 }
 
-export async function hashOf({ id }: OpenCookie): Promise<string> {
-  return toBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', encode(id))));
+export async function sha256(text: string): Promise<string> {
+  return toBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', encode(text))));
 }
+
+export const hashOf = ({ id }: OpenCookie): Promise<string> => sha256(id);
 
 const partsOf = ({ uid, sid, id }: OpenCookie) => [uid.length, uid, sid, id];
 

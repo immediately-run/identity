@@ -2,10 +2,11 @@
 // backend, over HTTP. Every answer is signed, because the backend's comes back through `host`.
 import { isUid, type Outcome, type Pairs, type Refusal as Refused, serviceVerifier, type ServiceVerifier, signAnswer, useUp } from '@immediately-run/edge-auth';
 import * as accounts from './accounts';
-import type { Env } from './env';
+import { type Env, TENANT } from './env';
+import { importer, IMPORTER_VERBS, type ImporterVerb } from './importer';
 import { Refusal, refuse } from './http';
 import { keysOf } from './keys';
-import { directoryOf, sessionOf } from './objects';
+import { directoryOf, rolesOf, sessionOf } from './objects';
 import { apiTokens } from './session';
 
 let verifier: ServiceVerifier | null = null;
@@ -14,9 +15,11 @@ async function calls(env: Env): Promise<ServiceVerifier> {
   if (verifier) return verifier;
   const sessionLive = { on: isUid, sid: true } as const;
   const aboutUid = { on: isUid };
+  const ciVersion = { on: 'nothing' } as const;
   const pairs: Pairs = {
     backend: {
       sessionLive,
+      ciVersion,
       readAccount: aboutUid,
       'proxy:provision': aboutUid,
       'proxy:link': aboutUid,
@@ -24,20 +27,21 @@ async function calls(env: Env): Promise<ServiceVerifier> {
       'proxy:links': aboutUid,
       'proxy:lookup': aboutUid,
     },
-    'space-service': { sessionLive },
-    analysis: { sessionLive },
-    api: { sessionLive, readAccount: aboutUid, provision: { on: isUid, user: { verifier: await apiTokens(env), isOn: true } } },
+    'space-service': { sessionLive, ciVersion },
+    analysis: { sessionLive, ciVersion },
+    importer: Object.fromEntries(IMPORTER_VERBS.map((verb) => [verb, { on: (on: string) => on === TENANT }])),
+    api: { sessionLive, ciVersion, readAccount: aboutUid, provision: { on: isUid, user: { verifier: await apiTokens(env), isOn: true } } },
   };
-  verifier = serviceVerifier({ callee: 'identity', pairs, keys: (await keysOf(env)).callers, now: Date.now });
+  verifier = serviceVerifier({ callee: 'identity', pairs, keys: (await keysOf(env)).callers, now: () => Date.now() });
   return verifier;
 }
 
 export interface Call {
   act: string;
   /** What the request says it is about. Over the binding the token is all there is. */
-  on: string | { from: 'token' };
+  on: string | null | { from: 'token' };
   userToken?: unknown;
-  /** Only `proxy:*`: the request as the backend received it. */
+  /** For `proxy:*` the request as the backend received it, and for the importer its rows and manifest. */
   request?: Record<string, unknown>;
 }
 
@@ -46,14 +50,15 @@ export async function answer(env: Env, token: unknown, call: Call): Promise<Outc
   const outcome = await (await calls(env)).verify(token, call);
   if (!outcome.ok) return outcome;
   const { token: service, user } = outcome;
-  const uid = service.on as string;
+  // What `ciVersion` is about is nothing.
+  const uid = service.on ?? '';
   // The object that the call is for keeps the used tokens.
-  const store = service.act === 'sessionLive' ? sessionOf(env, uid) : directoryOf(env);
+  const store = service.act === 'sessionLive' ? sessionOf(env, uid) : service.act === 'ciVersion' ? rolesOf(env) : directoryOf(env);
   const used = await useUp(service, { use: (id, until) => store.spend(id, until) });
   if (used) return used;
   try {
     const value = await carryOut(env, uid, service.act, service.sid, user?.sid ?? null, call.request ?? {});
-    return { ok: true, answer: await signAnswer({ callee: 'identity', key: (await keysOf(env)).service, now: Date.now }, service, value) };
+    return { ok: true, answer: await signAnswer({ callee: 'identity', key: (await keysOf(env)).service, now: () => Date.now() }, service, value) };
   } catch (err) {
     return refusedBy(err);
   }
@@ -70,6 +75,8 @@ async function carryOut(env: Env, uid: string, act: string, sid: string | null, 
   switch (act) {
     case 'sessionLive':
       return sessionOf(env, uid).status(sid as string);
+    case 'ciVersion':
+      return { version: (await rolesOf(env).ciAllowlist()).version };
     case 'readAccount': {
       const account = await directoryOf(env).readAccount(uid);
       if (account === 'unavailable') throw refuse('unavailable');
@@ -85,6 +92,7 @@ async function carryOut(env: Env, uid: string, act: string, sid: string | null, 
       });
     }
     default:
+      if ((IMPORTER_VERBS as readonly string[]).includes(act)) return importer(env, act as ImporterVerb, request);
       return forOldBuild(() => proxied(env, uid, act, request));
   }
 }

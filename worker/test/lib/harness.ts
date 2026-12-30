@@ -6,7 +6,12 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import type { Env } from '../../src/env';
 import { directoryOf } from '../../src/objects';
 
-export const env = testEnv as unknown as Env & { TEST_CALLER_SECRETS: Record<string, string>; TEST_SERVICE_PUBLIC: JsonWebKey };
+export const env = testEnv as unknown as Env & {
+  TEST_CALLER_SECRETS: Record<string, string>;
+  TEST_SERVICE_PUBLIC: JsonWebKey;
+  TEST_OWNER_SECRET: string;
+  TEST_ACCESS_SECRET: string;
+};
 export const ORIGIN = env.ORIGIN;
 const worker = (exports as unknown as { default: { fetch(r: Request): Promise<Response> } }).default;
 export const send = (request: Request): Promise<Response> => worker.fetch(request);
@@ -29,6 +34,10 @@ export const outside = {
   /** Runs while the provider is asked for the identity, for races. */
   meanwhile: null as null | (() => Promise<void>),
   exchanged: [] as string[],
+  /** uids whose claim `operator` was taken away in Firebase. */
+  cleared: [] as string[],
+  /** What the backend says about a Firebase ID token. */
+  firebase: {} as Record<string, unknown>,
   other: null as null | ((url: string, init?: RequestInit) => Response | Promise<Response>),
 };
 const real = globalThis.fetch;
@@ -39,7 +48,9 @@ async function outsideFetch(input: RequestInfo | URL, init?: RequestInit): Promi
   if (special) return special;
   if (url.startsWith(env.BACKEND_URL)) {
     if (outside.backendDown) return new Response('down', { status: 503 });
-    const { on } = JSON.parse(String(init?.body)) as { on: string };
+    const { on, idToken } = JSON.parse(String(init?.body)) as { on: string; idToken: string };
+    if (url.endsWith('/verify-firebase')) return outside.firebase[idToken] ? Response.json(outside.firebase[idToken]) : Response.json({ error: 'forbidden' }, { status: 403 });
+    if (url.endsWith('/clear-operator')) outside.cleared.push(on);
     if (url.endsWith('/revoke-firebase')) outside.revoked.push(on);
     if (url.endsWith('/firestoreHasData')) return Response.json({ hasData: outside.withData.has(on) });
     return Response.json({});
@@ -62,9 +73,9 @@ export function freshWorld(): void {
   beforeEach(async () => {
     await reset();
     vi.useFakeTimers({ toFake: ['Date'], now: START });
-    Object.assign(outside, { revoked: [], withData: new Set(), backendDown: false, meanwhile: null, exchanged: [], other: null });
+    Object.assign(outside, { revoked: [], withData: new Set(), backendDown: false, meanwhile: null, exchanged: [], cleared: [], firebase: {}, other: null });
     globalThis.fetch = outsideFetch as typeof fetch;
-    await directoryOf(env).setPhase('switched');
+    await directoryOf(env).setPhase('switched', []);
   });
   afterEach(() => {
     globalThis.fetch = real;
@@ -157,9 +168,9 @@ export function claimsOf(token: string): Record<string, unknown> {
 }
 
 /** A service that calls identity over HTTP, as the backend does. */
-export async function serviceToken(caller: Caller, act: string, on: string, more: Record<string, unknown> = {}): Promise<{ token: string; jti: string }> {
+export async function serviceToken(caller: Caller, act: string, on: string | undefined, more: Record<string, unknown> = {}): Promise<{ token: string; jti: string }> {
   const key = await signingKey(JSON.parse(env.TEST_CALLER_SECRETS[caller] ?? ''));
-  return signServiceToken({ caller, key, now: Date.now }, { callee: 'identity', act, on, ...more } as Parameters<typeof signServiceToken>[1]);
+  return signServiceToken({ caller, key, now: Date.now }, { callee: 'identity', act, ...(on === undefined ? {} : { on }), ...more } as Parameters<typeof signServiceToken>[1]);
 }
 
 export async function serviceCall(token: string, act: string, body: Record<string, unknown>): Promise<Reply> {
@@ -170,9 +181,63 @@ export async function serviceCall(token: string, act: string, body: Record<strin
 }
 
 /** Ask as this service, and open the signed answer. */
-export async function askAs(caller: Caller, act: string, on: string, { sid, ...body }: { sid?: string; request?: Record<string, unknown>; userToken?: string } = {}): Promise<unknown> {
+export async function askAs(caller: Caller, act: string, on: string | undefined, { sid, ...body }: { sid?: string; request?: Record<string, unknown>; userToken?: string } = {}): Promise<unknown> {
   const { token, jti } = await serviceToken(caller, act, on, sid ? { sid } : {});
   const reply = await serviceCall(token, act, { on, ...body });
   if (reply.status !== 200) throw new Error(`identity refused: ${reply.status} ${JSON.stringify(reply.body)}`);
-  return openAnswer(reply.body.answer, { callee: 'identity', caller, act, on, jti, ...(sid ? { sid } : {}) } as Parameters<typeof openAnswer>[1], await keyRing([env.TEST_SERVICE_PUBLIC]), Date.now, new Budget(2_000));
+  return openAnswer(reply.body.answer, { callee: 'identity', caller, act, ...(on === undefined ? {} : { on }), jti, ...(sid ? { sid } : {}) } as Parameters<typeof openAnswer>[1], await keyRing([env.TEST_SERVICE_PUBLIC]), Date.now, new Budget(2_000));
+}
+
+/** What `ssh-keygen -Y sign` makes. edge-auth's own tests check the real one. */
+export async function signedByOwner(namespace: string, doc: Record<string, unknown>, secret = env.TEST_OWNER_SECRET): Promise<{ document: string; signature: string }> {
+  const jwk = JSON.parse(secret) as JsonWebKey;
+  const document = JSON.stringify(doc);
+  const text = (s: string) => Buffer.from(s);
+  const wire = (b: Uint8Array) => {
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(b.length);
+    return Buffer.concat([size, b]);
+  };
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'Ed25519' }, false, ['sign']);
+  const digest = Buffer.from(await crypto.subtle.digest('SHA-512', text(document)));
+  const body = Buffer.concat([text('SSHSIG'), ...[text(namespace), text(''), text('sha512'), digest].map(wire)]);
+  const mark = Buffer.from(await crypto.subtle.sign({ name: 'Ed25519' }, key, body));
+  const type = wire(text('ssh-ed25519'));
+  const publicKey = Buffer.concat([type, wire(Buffer.from(jwk.x ?? '', 'base64url'))]);
+  const version = Buffer.from([0, 0, 0, 1]);
+  const blob = Buffer.concat([text('SSHSIG'), version, wire(publicKey), wire(text(namespace)), wire(text('')), wire(text('sha512')), wire(Buffer.concat([type, wire(mark)]))]);
+  const signature = `-----BEGIN SSH SIGNATURE-----\n${blob.toString('base64').replace(/.{1,70}/g, '$&\n')}-----END SSH SIGNATURE-----\n`;
+  return { document, signature };
+}
+
+/** A document for this place, with these contents. */
+export const doc = (contents: Record<string, unknown>): Record<string, unknown> => ({ env: env.ENVIRONMENT, iss: `${ORIGIN}/_identity`, tenant: 'public', ...contents });
+
+export async function rs256(secret: string, claims: Record<string, unknown>, kid = 'k1'): Promise<string> {
+  const key = await crypto.subtle.importKey('jwk', JSON.parse(secret) as JsonWebKey, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const segment = (x: unknown) => Buffer.from(JSON.stringify(x)).toString('base64url');
+  const text = `${segment({ alg: 'RS256', kid, typ: 'JWT' })}.${segment(claims)}`;
+  return `${text}.${Buffer.from(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, encode(text))).toString('base64url')}`;
+}
+
+export const nowS = (): number => Math.floor(Date.now() / 1000);
+const accessClaims = () => ({ iss: 'https://team.access.test', aud: ['access-app'], email: 'owner@example.com', iat: nowS(), exp: nowS() + 60 });
+
+/** Send something that an owner signed to the admin route. */
+export async function admin(what: string, signed: unknown, { access = {} as Record<string, unknown>, token = undefined as string | null | undefined } = {}): Promise<Reply> {
+  const assertion = token === undefined ? await rs256(env.TEST_ACCESS_SECRET, { ...accessClaims(), ...access }) : token;
+  const headers = new Headers({ 'Content-Type': 'application/json', ...(assertion ? { 'Cf-Access-Jwt-Assertion': assertion } : {}) });
+  const response = await send(new Request(`${ORIGIN}/_identity/admin/v1/${what}`, { method: 'POST', headers, body: JSON.stringify(signed) }));
+  return { status: response.status, body: await response.json(), headers: response.headers };
+}
+
+/** Make these the operators. */
+export async function operators(version: number, ...uids: string[]): Promise<Reply> {
+  return admin('roles', await signedByOwner('ir-roles', doc({ version, roles: uids.map((uid) => ({ uid, role: 'operator' })) })));
+}
+
+/** A program that isn't a browser. */
+export async function program(path: string, body: unknown, address = '198.51.100.7'): Promise<Reply> {
+  const response = await send(new Request(`${ORIGIN}/_identity/v1/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': address }, body: JSON.stringify(body) }));
+  return { status: response.status, body: await response.json(), headers: response.headers };
 }

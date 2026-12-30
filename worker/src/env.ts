@@ -1,15 +1,21 @@
 // env.ts — what the Worker is configured with (wrangler.toml, README.md).
 import type { DirectoryObject } from './objects/directory';
 import type { LimiterObject } from './objects/limiter';
+import type { OnceObject } from './objects/once';
+import type { RolesObject } from './objects/roles';
 import type { SessionObject } from './objects/session';
 
 export interface Env {
   SESSION: DurableObjectNamespace<SessionObject>;
   DIRECTORY: DurableObjectNamespace<DirectoryObject>;
   LIMITER: DurableObjectNamespace<LimiterObject>;
+  ROLES: DurableObjectNamespace<RolesObject>;
+  ONCE: DurableObjectNamespace<OnceObject>;
 
   /** `eu` in every deployment (R-ID-11). Empty where the runtime knows no jurisdictions: `wrangler dev` and the tests. */
   JURISDICTION: '' | 'eu';
+  /** What a document that an owner signs must name: `staging` or `production`. */
+  ENVIRONMENT: string;
   /** The page's origin, and the host that alone may serve identity. */
   ORIGIN: string;
   /** Whose callback pages the providers may return to. Staging adds the agent venue's. */
@@ -20,6 +26,12 @@ export interface Env {
   CALLER_KEYS: Record<string, JsonWebKey[]>;
   /** Public keys for users' tokens beside the current one: the next key, and in an emergency the old one. */
   OTHER_USER_KEYS: JsonWebKey[];
+  /** The owners' OpenSSH public key lines (§7.1). */
+  OWNER_KEYS: string[];
+  /** The Access application in front of the admin route. Without one, the route refuses everything. */
+  ACCESS: { issuer: string; audience: string; emails: string[]; keys: (JsonWebKey & { kid: string })[] };
+  /** The hostname of the page that runs Turnstile (§8). */
+  ATTEST_HOSTNAME: string;
 
   /** Signs users' tokens. A private JWK. */
   USER_SIGNING_KEY: string;
@@ -28,6 +40,7 @@ export interface Env {
   IDENTITY_CALL_KEY: string;
   SESSION_MAC_KEY: string;
   AUTH_STATE_SECRET: string;
+  TURNSTILE_SECRET?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   GITHUB_APP_ID?: string;

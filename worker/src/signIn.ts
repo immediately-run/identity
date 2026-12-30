@@ -1,4 +1,5 @@
 // signIn.ts — `state` and `callback`: signing in, and connecting Google Drive (IDENTITY_SPEC §3.2, §3.7).
+import { type FirebaseSignIn, RefusedByBackend, verifyFirebase } from './backend';
 import { type OpenCookie, newCookie, hashOf, readCookie, setCookie } from './cookie';
 import type { Env } from './env';
 import { record } from './events';
@@ -76,6 +77,35 @@ export async function openSession(env: Env, identity: Identity): Promise<{ uid: 
     throw refuse('unavailable');
   }
   return { uid, cookie, session };
+}
+
+/** R-ID-21, §9.1: a session for somebody who is signed in to Firebase. */
+export async function migrate(request: Request, env: Env): Promise<Response> {
+  const { idToken } = await bodyOf(request);
+  if (typeof idToken !== 'string' || !idToken) throw refuse('invalid');
+  await limit(env, `migrate:${await addressOf(request, env)}`, 30);
+  let by: FirebaseSignIn;
+  try {
+    by = await verifyFirebase(env, idToken);
+  } catch (err) {
+    throw refuse(err instanceof RefusedByBackend ? 'session-ended' : 'unavailable');
+  }
+  const { uid, provider, login } = by;
+  const isLinkedAway = async () => (await orUnavailable(directoryOf(env).resolve(uid))).uid !== uid;
+  if (await isLinkedAway()) throw refuse('session-ended');
+  const cookie = newCookie(uid);
+  const session = await orUnavailable(sessionOf(env, uid).migrate(cookie.sid, await hashOf(cookie), by, by.authTime));
+  if (!session) throw refuse('session-ended');
+  try {
+    // Linked meanwhile: that ended the sessions of this uid that it knew of.
+    if (await isLinkedAway()) throw refuse('session-ended');
+    await endPrevious(request, env);
+  } catch (err) {
+    await sessionOf(env, uid).end(cookie.sid, 'sign-in-raced').catch(() => {});
+    throw err;
+  }
+  record({ kind: 'identity:migrated', uid, sid: session.sid, provider });
+  return json({ uid, provider, login }, { 'Set-Cookie': await setCookie(env, cookie, session.expiresAt) });
 }
 
 /** The browser had a session, perhaps somebody else's. It gets another one now. */

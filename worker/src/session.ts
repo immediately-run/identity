@@ -4,7 +4,7 @@ import { hashOf, type OpenCookie, readCookie } from './cookie';
 import { type Env, issuerOf } from './env';
 import { bearerOf, orUnavailable, refuse } from './http';
 import { keysOf } from './keys';
-import { sessionOf } from './objects';
+import { rolesOf, sessionOf } from './objects';
 import type { SessionInfo } from './objects/session';
 
 export interface Caller {
@@ -27,13 +27,10 @@ export async function apiTokens(env: Env): Promise<UserVerifier> {
     issuer: issuerOf(env),
     audience: 'api',
     keys: pinnedKeys((await keysOf(env)).userRing),
-    now: Date.now,
+    now: () => Date.now(),
     identity: {
       sessionLive: async (uid, sid) => (await sessionOf(env, uid).status(sid)).live,
-      // IR-60 builds the allowlist. Until then nobody can have a CI token.
-      ciVersion: async () => {
-        throw new Error('no CI allowlist yet');
-      },
+      ciVersion: async () => (await rolesOf(env).ciAllowlist()).version,
     },
   });
 }
@@ -42,5 +39,6 @@ export async function apiTokens(env: Env): Promise<UserVerifier> {
 export async function mustHaveApiToken(request: Request, env: Env, uid: string): Promise<void> {
   const outcome = await (await apiTokens(env)).verify(bearerOf(request));
   if (!outcome.ok) throw refuse(outcome.error === 'attest-required' ? 'forbidden' : outcome.error);
-  if (outcome.token.uid !== uid) throw refuse('forbidden');
+  // A program that was let in for fifteen minutes must not add a way in that stays.
+  if (outcome.token.uid !== uid || outcome.token.cli || outcome.token.ci) throw refuse('forbidden');
 }

@@ -8,7 +8,7 @@ import { env, freshWorld, pass, signedIn } from './lib/harness';
 
 freshWorld();
 
-const CLASSES = { SessionObject: env.SESSION, DirectoryObject: env.DIRECTORY, LimiterObject: env.LIMITER } as unknown as Record<string, DurableObjectNamespace>;
+const CLASSES = { SessionObject: env.SESSION, DirectoryObject: env.DIRECTORY, LimiterObject: env.LIMITER, RolesObject: env.ROLES, OnceObject: env.ONCE } as unknown as Record<string, DurableObjectNamespace>;
 type Raw = Record<string, (...args: unknown[]) => Promise<unknown>>;
 const stubOf = (className: string, name = 'public:x') => {
   const ns = CLASSES[className]!;

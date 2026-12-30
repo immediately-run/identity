@@ -9,9 +9,13 @@ function pair() {
   return { secret: JSON.stringify(privateKey.export({ format: 'jwk' })), public: publicKey.export({ format: 'jwk' }) };
 }
 const secret = () => randomBytes(32).toString('base64url');
-const callers = ['backend', 'space-service', 'analysis', 'api'] as const;
+const callers = ['backend', 'space-service', 'analysis', 'api', 'importer'] as const;
 const keys = Object.fromEntries(callers.map((c) => [c, pair()]));
 const service = pair();
+const owner = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' });
+const sshString = (b: Buffer) => Buffer.concat([Buffer.from([0, 0, 0, b.length]), b]);
+const ownerLine = `ssh-ed25519 ${Buffer.concat([sshString(Buffer.from('ssh-ed25519')), sshString(Buffer.from(owner.x!, 'base64url'))]).toString('base64')} owner`;
+const access = generateKeyPairSync('rsa', { modulusLength: 2048 });
 
 export default defineConfig({
   plugins: [
@@ -33,6 +37,11 @@ export default defineConfig({
           CALLER_KEYS: Object.fromEntries(callers.map((c) => [c, [keys[c]!.public]])),
           TEST_CALLER_SECRETS: Object.fromEntries(callers.map((c) => [c, keys[c]!.secret])),
           TEST_SERVICE_PUBLIC: service.public,
+          OWNER_KEYS: [ownerLine],
+          TEST_OWNER_SECRET: JSON.stringify(owner),
+          ACCESS: { issuer: 'https://team.access.test', audience: 'access-app', emails: ['owner@example.com'], keys: [{ ...access.publicKey.export({ format: 'jwk' }), kid: 'k1' }] },
+          TEST_ACCESS_SECRET: JSON.stringify(access.privateKey.export({ format: 'jwk' })),
+          TURNSTILE_SECRET: 'turnstile-secret',
         },
       },
     }),

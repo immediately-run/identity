@@ -44,7 +44,7 @@ describe('linking', () => {
   });
 
   it('asks Firestore no more once nothing there counts', async () => {
-    await directory().setPhase('complete');
+    await directory().setPhase('complete', []);
     outside.withData.add('google:117');
     expect((await (await signedIn('github:42')).link('google:117')).status).toBe(200);
   });
@@ -232,8 +232,10 @@ describe('the directory', () => {
     expect(await directory().resolve('google:1')).toBe('unavailable');
     expect(await directory().provision('google:1')).toBe('unavailable');
     expect(await directory().lock('google:1', 'google:2')).toBe('unavailable');
-    expect(await directory().setPhase('complete')).toBe(true);
-    expect(await directory().setPhase('switched')).toBe(false);
+    expect(await directory().setPhase('complete', [])).toMatchObject({ phase: 'importing' });
+    expect(await directory().setPhase('switched', [])).toMatchObject({ phase: 'switched' });
+    expect(await directory().setPhase('complete', [])).toMatchObject({ phase: 'complete' });
+    expect(await directory().setPhase('switched', [])).toMatchObject({ phase: 'complete' });
     expect(await directory().resolve('google:1')).toEqual({ uid: 'google:1' });
   });
 

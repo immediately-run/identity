@@ -55,9 +55,9 @@ export function mustComeFromPage(request: Request, env: Env): void {
   mustBeJson(request);
 }
 
-export async function bodyOf(request: Request): Promise<Record<string, unknown>> {
+export async function bodyOf(request: Request, maxBytes: number = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) throw refuse('invalid');
+  if (text.length > maxBytes) throw refuse('invalid');
   if (text === '') return {};
   try {
     const body: unknown = JSON.parse(text);
