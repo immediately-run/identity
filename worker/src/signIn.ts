@@ -55,7 +55,7 @@ export async function callback(request: Request, env: Env, slug: string): Promis
   try {
     await endPrevious(request, env);
   } catch (err) {
-    await sessionOf(env, uid).end(session.sid, 'sign-in-raced').catch(() => {});
+    await sessionOf(env, uid).discard(session.sid).catch(() => {});
     throw err;
   }
   record({ kind: 'identity:signed-in', uid, sid: session.sid, provider: identity.provider });
@@ -73,7 +73,7 @@ export async function openSession(env: Env, identity: Identity): Promise<{ uid: 
   // A link or an unlink meanwhile has ended the sessions it knew of. It may not have known this one.
   const again = await directoryOf(env).resolve(identity.uid).catch(() => null);
   if (!again || again === 'unavailable' || again.uid !== uid) {
-    await orUnavailable(sessionOf(env, uid).end(cookie.sid, 'sign-in-raced'));
+    await orUnavailable(sessionOf(env, uid).discard(cookie.sid));
     throw refuse('unavailable');
   }
   return { uid, cookie, session };
@@ -83,7 +83,7 @@ export async function openSession(env: Env, identity: Identity): Promise<{ uid: 
 export async function migrate(request: Request, env: Env): Promise<Response> {
   const { idToken } = await bodyOf(request);
   if (typeof idToken !== 'string' || !idToken) throw refuse('invalid');
-  await limit(env, `migrate:${await addressOf(request, env)}`, 30);
+  await limit(env, `migrate:${await addressOf(request, env)}`, 10);
   let by: FirebaseSignIn;
   try {
     by = await verifyFirebase(env, idToken);
@@ -91,6 +91,7 @@ export async function migrate(request: Request, env: Env): Promise<Response> {
     throw refuse(err instanceof RefusedByBackend ? 'session-ended' : 'unavailable');
   }
   const { uid, provider, login } = by;
+  await limit(env, `migrate:${uid}`, 5);
   const isLinkedAway = async () => (await orUnavailable(directoryOf(env).resolve(uid))).uid !== uid;
   if (await isLinkedAway()) throw refuse('session-ended');
   const cookie = newCookie(uid);
@@ -101,7 +102,7 @@ export async function migrate(request: Request, env: Env): Promise<Response> {
     if (await isLinkedAway()) throw refuse('session-ended');
     await endPrevious(request, env);
   } catch (err) {
-    await sessionOf(env, uid).end(cookie.sid, 'sign-in-raced').catch(() => {});
+    await sessionOf(env, uid).discard(cookie.sid).catch(() => {});
     throw err;
   }
   record({ kind: 'identity:migrated', uid, sid: session.sid, provider });

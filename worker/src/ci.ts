@@ -3,7 +3,7 @@ import { sha256 } from './cookie';
 import { type CiRow, GITHUB_ISSUER } from './documents';
 import { type Env, issuerOf } from './env';
 import { record } from './events';
-import { addressOf, bodyOf, json, limit, orUnavailable, refuse } from './http';
+import { bodyOf, json, limit, orUnavailable, refuse } from './http';
 import { rolesOf } from './objects';
 import { openRs256, type RsaJwk } from './rs256';
 import { mintCiToken } from './tokens';
@@ -23,7 +23,7 @@ async function githubKey(kid: string): Promise<RsaJwk | null> {
   const find = () => held?.keys.find((k) => k.kid === kid) ?? null;
   const age = held ? Date.now() - held.at : Infinity;
   if (age < (find() ? KEYS_MAX_AGE_MS : ASK_AGAIN_AFTER_MS)) return find();
-  const response = await fetch(KEYS_URL, { redirect: 'error', signal: AbortSignal.timeout(5_000) });
+  const response = await fetch(KEYS_URL, { redirect: 'manual', signal: AbortSignal.timeout(5_000) });
   if (!response.ok) throw new Error('GitHub gave no keys');
   const { keys } = (await response.json()) as { keys?: RsaJwk[] };
   if (!Array.isArray(keys)) throw new Error('GitHub gave no keys');
@@ -38,8 +38,9 @@ const fits = (row: CiRow, claims: Record<string, unknown>): boolean =>
 
 export async function token(request: Request, env: Env): Promise<Response> {
   const { idToken } = await bodyOf(request);
-  await limit(env, `ci:${await addressOf(request, env)}`, 60);
   const claims = await orUnavailable(openRs256(idToken, { issuer: GITHUB_ISSUER, audience: issuerOf(env), key: githubKey }, Date.now()));
+  // Only now, or junk from a shared address could lock another repository out.
+  if (claims) await limit(env, `ci:${await sha256(String(claims.repository_id))}`, 30);
   const { version, rows } = await orUnavailable(rolesOf(env).ciAllowlist());
   const fitting = claims ? rows.filter((row) => fits(row, claims)) : [];
   const [row] = fitting;

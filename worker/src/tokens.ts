@@ -27,7 +27,9 @@ async function mint(env: Env, audience: Audience | 'attest', claims: Record<stri
 /** `issuedAt` comes from the session's object, which knows when sessions of this uid have ended. */
 export async function mintToken(env: Env, uid: string, session: SessionInfo, audience: Audience, issuedAt: number, { cli = false } = {}): Promise<Minted> {
   const roles = audience === 'api' && (await isOperator(env, uid)) ? { roles: ['operator'] } : {};
-  const who = { sub: uid, tenant: TENANT, sid: session.sid, provider: session.provider, login: session.login };
+  // Other providers' logins are e-mail addresses, and none is ever in a token (§4.1).
+  const login = session.provider === 'github' ? session.login : '';
+  const who = { sub: uid, tenant: TENANT, sid: session.sid, provider: session.provider, login };
   return mint(env, audience, { ...who, ...roles, ...(cli ? { cli: true } : {}) }, issuedAt, cli ? LONG_LIFE_S : LIFE_S);
 }
 

@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { createHash } from 'node:crypto';
 import { ask, Budget, keyRing, signingKey } from '@immediately-run/edge-auth';
 
 const TENANT = 'public';
@@ -66,6 +67,9 @@ export function planOf(name, exported) {
   return { verb: step.verb, request: { rows: { accounts, links } }, ids };
 }
 
+/** What identity compares the manifest with: the rows, or for `complete` the uids with data. */
+export const digestOf = ({ rows, uidsWithData }) => createHash('sha256').update(JSON.stringify(rows ?? uidsWithData ?? null)).digest('base64url');
+
 /** Send a step and return identity's signed answer. An export is asked for page after page. */
 export async function run(plan, { origin, manifest, key, identityKeys, now = () => Date.now(), send = fetch }) {
   const self = { caller: 'importer', key, now };
@@ -118,7 +122,7 @@ export async function main(argv, log = console.log) {
     if (!['manifest', 'run'].includes(command) || !step || rest.length > 0 || !values.origin || !values.env) throw new UsageError(USAGE);
     const plan = planOf(step, values.file ? readExport(readFileSync(values.file, 'utf8')) : null);
     if (command === 'manifest') {
-      log(JSON.stringify({ env: values.env, iss: `${values.origin}/_identity`, verb: plan.verb, ids: plan.ids, time: Math.floor(Date.now() / 1000) }));
+      log(JSON.stringify({ env: values.env, iss: `${values.origin}/_identity`, verb: plan.verb, ids: plan.ids, sha256: digestOf(plan.request), time: Math.floor(Date.now() / 1000) }));
       return 0;
     }
     if (!values.manifest || !values.key || !values['identity-key']) throw new UsageError(USAGE);

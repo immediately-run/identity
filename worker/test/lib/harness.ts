@@ -40,7 +40,8 @@ export const outside = {
   firebase: {} as Record<string, unknown>,
   other: null as null | ((url: string, init?: RequestInit) => Response | Promise<Response>),
 };
-const real = globalThis.fetch;
+/** The runtime's own. In the tests it reaches only vitest.config.ts. */
+export const real = globalThis.fetch;
 
 async function outsideFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input instanceof Request ? input.url : input);
@@ -49,7 +50,7 @@ async function outsideFetch(input: RequestInfo | URL, init?: RequestInit): Promi
   if (url.startsWith(env.BACKEND_URL)) {
     if (outside.backendDown) return new Response('down', { status: 503 });
     const { on, idToken } = JSON.parse(String(init?.body)) as { on: string; idToken: string };
-    if (url.endsWith('/verify-firebase')) return outside.firebase[idToken] ? Response.json(outside.firebase[idToken]) : Response.json({ error: 'forbidden' }, { status: 403 });
+    if (url.endsWith('/verify-firebase')) return outside.firebase[idToken] ? Response.json(outside.firebase[idToken]) : Response.json({ error: 'session-ended' }, { status: 403 });
     if (url.endsWith('/clear-operator')) outside.cleared.push(on);
     if (url.endsWith('/revoke-firebase')) outside.revoked.push(on);
     if (url.endsWith('/firestoreHasData')) return Response.json({ hasData: outside.withData.has(on) });

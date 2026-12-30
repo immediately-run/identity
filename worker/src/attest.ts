@@ -21,26 +21,28 @@ async function whose(request: Request, env: Env, clientId: unknown): Promise<For
   return { clientId };
 }
 
-async function limitUser(env: Env, who: For, what: string): Promise<void> {
-  if ('uid' in who) await limit(env, `${what}:uid:${who.uid}`, 30);
+/** The two routes share these limits (§3.5). */
+const limitAddress = async (request: Request, env: Env): Promise<void> => limit(env, `attest:${await addressOf(request, env)}`, 30);
+async function limitUser(env: Env, who: For): Promise<void> {
+  if ('uid' in who) await limit(env, `attest:uid:${who.uid}`, 20);
 }
 
 export async function nonce(request: Request, env: Env): Promise<Response> {
   const { clientId } = await bodyOf(request);
-  await limit(env, `nonce:${await addressOf(request, env)}`, 60);
+  await limitAddress(request, env);
   const who = await whose(request, env, clientId);
-  await limitUser(env, who, 'nonce');
+  await limitUser(env, who);
   const made = randomId(32);
   await orUnavailable(onceOf(env, 'nonce', await sha256(made)).put(who, Date.now() + NONCE_LIFE_MS));
   return json({ nonce: made });
 }
 
 export async function token(request: Request, env: Env): Promise<Response> {
-  const { token: proof, nonce: sent, clientId } = await bodyOf(request);
+  const { turnstileToken: proof, nonce: sent, clientId } = await bodyOf(request);
   if (typeof proof !== 'string' || !proof || proof.length > 2_048 || typeof sent !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(sent)) throw refuse('invalid');
-  await limit(env, `attest:${await addressOf(request, env)}`, 60);
+  await limitAddress(request, env);
   const who = await whose(request, env, clientId);
-  await limitUser(env, who, 'attest');
+  await limitUser(env, who);
   // Used up before Turnstile is asked, so that two requests can't both pass.
   const made = (await orUnavailable(onceOf(env, 'nonce', await sha256(sent)).take())) as For | null;
   if (!made) throw refuse('forbidden');
@@ -56,10 +58,10 @@ async function isRealBrowser(env: Env, proof: string, sent: string): Promise<boo
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ secret: env.TURNSTILE_SECRET, response: proof }),
-    redirect: 'error',
+    redirect: 'manual',
     signal: AbortSignal.timeout(5_000),
   });
-  if (response.status >= 500) throw new Error('Turnstile did not answer');
+  if (response.status >= 500 || (response.status >= 300 && response.status < 400)) throw new Error('Turnstile did not answer');
   const answer = (await response.json()) as { success?: unknown; hostname?: unknown; action?: unknown; cdata?: unknown; 'error-codes'?: unknown };
   const errors = Array.isArray(answer['error-codes']) ? (answer['error-codes'] as unknown[]) : [];
   // These are Cloudflare's trouble or ours, and say nothing about the browser.

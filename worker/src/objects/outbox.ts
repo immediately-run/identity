@@ -1,7 +1,8 @@
 // outbox.ts — calls that an object owes somebody else. They are written down together with what
 // caused them, and repeated until they work (IDENTITY_SPEC §7.2).
 
-export const OUTBOX = 'CREATE TABLE outbox (id INTEGER PRIMARY KEY, due_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL)';
+// Two runs can overlap, so the id of a call that is done must never name a later one.
+export const OUTBOX = 'CREATE TABLE outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, due_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL)';
 
 const FIRST_PAUSE_MS = 5_000;
 const LONGEST_PAUSE_MS = 10 * 60_000;

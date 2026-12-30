@@ -183,6 +183,8 @@ export class DirectoryObject extends SealedObject<DirectoryVerbs> {
         return this.#change('account-created', uid, null);
       });
       if (typeof made === 'string') return made;
+      // Before anything is waited for: this object may be restarted meanwhile.
+      void this.#orders.schedule();
       await this.#recordChange(made);
       return 'created';
     },
@@ -232,6 +234,7 @@ export class DirectoryObject extends SealedObject<DirectoryVerbs> {
         return this.#change('unlinked', primary, secondary);
       });
       if (!made) return 'not_linked';
+      void this.#orders.schedule();
       await this.#recordChange(made);
       await this.#orders.run();
       return 'unlinked';

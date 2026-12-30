@@ -43,6 +43,8 @@ export type SessionVerbs = {
   /** Open a session for somebody who signed in to Firebase at `authTime`, in seconds (§9.1). */
   migrate(sid: string, hash: string, by: SignedInWith, authTime: number): SessionInfo | null;
   status(sid: string): { live: boolean; epoch: number };
+  /** Forget a session whose cookie nobody got. That is no sign-out, so no token and no Firebase session ends with it. */
+  discard(sid: string): void;
   end(sid: string, reason: EndReason): void;
   endAll(reason: EndReason): void;
   /** End those that this identity opened. */
@@ -172,6 +174,8 @@ export class SessionObject extends SealedObject<SessionVerbs> {
     end: (sid, reason) => {
       if (this.#find(sid)) this.#end([sid], reason);
     },
+
+    discard: (sid) => void this.sql.exec('DELETE FROM session WHERE sid = ?', sid),
 
     // Without a session too: a Firebase session may be there, and a sign-in may be under way.
     endAll: (reason) => this.#end(this.sql.exec<{ sid: string }>('SELECT sid FROM session').toArray().map((r) => r.sid), reason),

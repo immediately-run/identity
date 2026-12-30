@@ -27,7 +27,7 @@ that TypeScript calls `protected`, so those are fields. `test/objects.test.ts` c
 backend's own address, or `gone` once Firebase is), `CALLER_KEYS` (the public JWKs of `backend`,
 `space-service`, `analysis`, `api` and, during the move, `importer`), `OWNER_KEYS` (the owners' OpenSSH
 public key lines), `ACCESS` (the Access application in front of `/_identity/admin/*`: its issuer, audience,
-the owners' e-mail addresses and its public keys as JWKs), `ATTEST_HOSTNAME` (the page that runs
+the owners' e-mail addresses and its public keys as JWKs), `KIOSK_ORIGINS` (where attestations also work), `ATTEST_HOSTNAME` (the page that runs
 Turnstile), and the ids of Apple's registration (`APPLE_CLIENT_ID`,
 `APPLE_TEAM_ID`, `APPLE_KEY_ID`). Such a change goes into `bindings.allow.json` too.
 
@@ -62,7 +62,7 @@ and `tenant` of this deployment.
 | `ci-allowlist` | `ir-ci-allowlist` | `version`, `rows` with the fields of `src/documents.ts` |
 | `end-sessions` | `ir-end-sessions` | `time` (seconds, at most five minutes ago), `uid`, `unlink: []` |
 
-A manifest for the importer (`ir-manifest`) has `env`, `iss`, `verb`, `ids` and `time`, no `tenant`, and works for a day.
+A manifest for the importer (`ir-manifest`) has `env`, `iss`, `verb`, `ids`, `sha256` (of the JSON of the rows, of the uids with data, or of `null`) and `time`, no `tenant`, and works for a day.
 `ids` are all the uids in the rows, or the phase, or for an export `accounts` or `links`.
 
 ## Not here yet

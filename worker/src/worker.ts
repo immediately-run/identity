@@ -1,7 +1,7 @@
 // worker.ts — the identity Worker (IDENTITY_SPEC §2). `host` passes requests on to it over a
 // service binding, and other Workers call `Internal`.
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import type { Outcome } from '@immediately-run/edge-auth';
+import type { Outcome, Refusal as Refused } from '@immediately-run/edge-auth';
 import * as accounts from './accounts';
 import { admin } from './admin';
 import * as attest from './attest';
@@ -16,7 +16,7 @@ import { POLICY } from './policy';
 import { GoogleProvider } from './providers/google';
 import { getProvider, PROVIDERS } from './providers/registry';
 import { AuthError, type PublicClientConfig } from './providers/types';
-import { answer } from './services';
+import { answer, mayImport } from './services';
 import { type Caller, mustHaveApiToken, mustHaveSession } from './session';
 import { callback, migrate, state } from './signIn';
 import { AUDIENCES, type Audience, mintToken } from './tokens';
@@ -71,7 +71,12 @@ export default {
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const notFound = json({ error: 'not-found' }, {}, 404);
-  // R-ID-3: `host` serves other hostnames too, and identity is on none of them.
+  const attestation = { '/_attest/v1/nonce': attest.nonce, '/_attest/v1/token': attest.token }[url.pathname];
+  if (attestation && request.method === 'POST' && [env.ORIGIN, ...env.KIOSK_ORIGINS].includes(url.origin)) {
+    mustComeFromPage(request);
+    return attestation(request, env);
+  }
+  // R-ID-3: `host` serves other hostnames too, and the rest is on none of them.
   if (url.host !== new URL(env.ORIGIN).host) return notFound;
 
   if (request.method === 'GET') {
@@ -99,19 +104,13 @@ async function route(request: Request, env: Env): Promise<Response> {
     return program(request, env);
   }
 
-  const attestation = { '/_attest/v1/nonce': attest.nonce, '/_attest/v1/token': attest.token }[url.pathname];
-  if (attestation) {
-    mustComeFromPage(request, env);
-    return attestation(request, env);
-  }
-
   const path = /^\/_identity\/v1\/([a-z/]+)$/.exec(url.pathname)?.[1];
   if (!path) return notFound;
   const handler = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined;
   const [slug = '', act = '', ...rest] = path.split('/');
   const ofProvider = rest.length === 0 && Object.hasOwn(PROVIDER_ROUTES, act) ? PROVIDER_ROUTES[act] : undefined;
   if (!handler && !ofProvider) return notFound;
-  mustComeFromPage(request, env);
+  mustComeFromPage(request);
   if (handler) return handler(request, env);
   return ofProvider ? ofProvider(request, env, slug) : notFound;
 }
@@ -180,12 +179,18 @@ async function token(request: Request, env: Env): Promise<Response> {
   if (!cookie) throw refuse('session-ended');
   await limit(env, `token:${cookie.sid}`, 60);
   const next = await nextOf(env, cookie);
+  // Before the id changes: a key that can't be read must stop this here.
+  await orUnavailable(keysOf(env));
   const found = await orUnavailable(sessionOf(env, cookie.uid).renew(cookie.sid, await hashOf(cookie), await hashOf(next)));
   if (!found) throw refuse('session-ended');
-  return json(
-    await mintToken(env, cookie.uid, found.session, audience as Audience, found.issuedAt),
-    found.renewed ? { 'Set-Cookie': await setCookie(env, next, found.session.expiresAt) } : {},
-  );
+  // From here on the browser needs the new cookie, also if there is no token: the old one ends the session soon.
+  const headers: Record<string, string> = found.renewed ? { 'Set-Cookie': await setCookie(env, next, found.session.expiresAt) } : {};
+  try {
+    return json(await orUnavailable(mintToken(env, cookie.uid, found.session, audience as Audience, found.issuedAt)), headers);
+  } catch (err) {
+    if (err instanceof Refusal) Object.assign(err.headers, headers);
+    throw err;
+  }
 }
 
 async function logout(request: Request, env: Env): Promise<Response> {
@@ -234,9 +239,16 @@ const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
 
 async function serviceCall(request: Request, env: Env, act: string): Promise<Response> {
   mustBeJson(request);
-  const { on = null, request: received, userToken } = await bodyOf(request, act.startsWith('import-') ? MAX_IMPORT_BYTES : undefined);
+  const token = bearerOf(request);
+  if (!token) throw refuse('auth-required');
+  const isImport = act.startsWith('import-');
+  const allowed = isImport ? await mayImport(env, token, act) : null;
+  if (allowed && !allowed.ok) throw refused(allowed);
+  const { on = null, request: received, userToken } = await bodyOf(request, isImport ? MAX_IMPORT_BYTES : undefined);
   if (on !== null && typeof on !== 'string') throw refuse('invalid');
-  const outcome = await answer(env, bearerOf(request), { act, on, userToken, request: received as Record<string, unknown> });
+  const outcome = await answer(env, token, { act, on, userToken, request: received as Record<string, unknown> });
   if (outcome.ok) return json({ answer: outcome.answer });
-  throw refuse(outcome.error === 'attest-required' ? 'forbidden' : outcome.error, outcome.error === 'unavailable' ? outcome.retryAfter : undefined);
+  throw refused(outcome);
 }
+
+const refused = (no: Refused): Refusal => refuse(no.error === 'attest-required' ? 'forbidden' : no.error, no.error === 'unavailable' ? no.retryAfter : undefined);

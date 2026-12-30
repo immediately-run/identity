@@ -49,15 +49,28 @@ export function mustBeJson(request: Request): void {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get('Content-Type') ?? '')) throw refuse('forbidden');
 }
 
-/** R-ID-10: a route that changes something is only for our own page. */
-export function mustComeFromPage(request: Request, env: Env): void {
-  if (request.headers.get('Origin') !== env.ORIGIN) throw refuse('forbidden');
+/** R-ID-10: a route that changes something is only for our own page, on the hostname that was called. */
+export function mustComeFromPage(request: Request): void {
+  if (request.headers.get('Origin') !== new URL(request.url).origin) throw refuse('forbidden');
   mustBeJson(request);
 }
 
+/** The body, or a refusal as soon as it is too long. */
+async function textOf(request: Request, maxBytes: number): Promise<string> {
+  if (!request.body) return '';
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  // Leaving the loop cancels the rest.
+  for await (const part of request.body as ReadableStream<Uint8Array>) {
+    size += part.byteLength;
+    if (size > maxBytes) throw refuse('invalid');
+    parts.push(part);
+  }
+  return new Response(new Blob(parts)).text();
+}
+
 export async function bodyOf(request: Request, maxBytes: number = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
-  const text = await request.text();
-  if (text.length > maxBytes) throw refuse('invalid');
+  const text = await textOf(request, maxBytes);
   if (text === '') return {};
   try {
     const body: unknown = JSON.parse(text);

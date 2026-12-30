@@ -6,7 +6,7 @@ import { keysOf } from './keys';
 
 const TIMEOUT_MS = 5_000;
 
-/** The backend looked at what it got, and said no. Anything else that is thrown is an outage. */
+/** `verify-firebase` looked at the ID token, and said no. Anything else that is thrown is an outage. */
 export class RefusedByBackend extends Error {}
 
 async function call(env: Env, act: string, on: string | null, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
@@ -16,10 +16,12 @@ async function call(env: Env, act: string, on: string | null, body: Record<strin
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(on === null ? body : { ...body, on }),
-    redirect: 'error',
+    redirect: 'manual',
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (response.status === 403) throw new RefusedByBackend(`the backend refused ${act}`);
+  // A 403 may also be about our own token, or come from something in front of the backend. That must sign nobody out.
+  if (response.status === 403 && ((await response.json().catch(() => null)) as { error?: unknown } | null)?.error === 'session-ended') throw new RefusedByBackend(`the backend refused ${act}`);
+  // Also for a redirect, which nothing follows.
   if (!response.ok) throw new Error(`the backend answered ${act} with ${response.status}`);
   return (await response.json()) as Record<string, unknown>;
 }

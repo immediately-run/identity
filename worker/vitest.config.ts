@@ -2,6 +2,7 @@
 // made here for this run, so no deployment can ever trust one of them.
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { Response } from 'miniflare';
 import { defineConfig } from 'vitest/config';
 
 function pair() {
@@ -22,6 +23,8 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: './wrangler.toml' },
       miniflare: {
+        // Where the runtime's own `fetch` ends up. Most tests replace it.
+        outboundService: () => new Response(null, { status: 302, headers: { Location: 'https://elsewhere.test/' } }),
         // Only for the tests: the ported ones use node:assert and node:crypto.
         compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public'],
         bindings: {

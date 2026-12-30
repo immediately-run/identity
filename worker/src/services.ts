@@ -45,6 +45,11 @@ export interface Call {
   request?: Record<string, unknown>;
 }
 
+/** Whether this token may import at all. Asked before the rows are read, because they can be 16 MB. */
+export async function mayImport(env: Env, token: unknown, act: string): Promise<Outcome<object>> {
+  return (await calls(env)).verify(token, { act, on: TENANT });
+}
+
 /** The signed answer to a service token, or a refusal. */
 export async function answer(env: Env, token: unknown, call: Call): Promise<Outcome<{ answer: string }>> {
   const outcome = await (await calls(env)).verify(token, call);

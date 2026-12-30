@@ -2,7 +2,7 @@
 // This is the only place in the Worker that logs about a request, and an event has only the
 // fields below, so there is no way for a token, a cookie or an address to get in.
 
-export type EndReason = 'sign-out' | 'old-cookie' | 'linked' | 'unlinked' | 'another-sign-in' | 'linked-away' | 'sign-in-raced' | 'owner';
+export type EndReason = 'sign-out' | 'old-cookie' | 'linked' | 'unlinked' | 'another-sign-in' | 'linked-away' | 'owner';
 
 export type SecurityEvent =
   | { kind: 'identity:signed-in'; uid: string; sid: string; provider: string }

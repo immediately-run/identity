@@ -3,6 +3,8 @@
 import type { Env } from '../env';
 import { SealedObject } from './sealed';
 
+const LEFT_EMPTY_MS = 60_000;
+
 export type OnceVerbs = {
   put(value: unknown, until: number): void;
   /** What was put, the first time and in time. After that, null. */
@@ -21,6 +23,8 @@ export class OnceObject extends SealedObject<OnceVerbs> {
     },
     take: () => {
       const [row] = this.sql.exec<{ value: string; until: number }>('DELETE FROM thing RETURNING value, until').toArray();
+      // A made-up code opened this object, which must not stay.
+      if (!row) void this.ctx.storage.setAlarm(Date.now() + LEFT_EMPTY_MS);
       return row && row.until > Date.now() ? JSON.parse(row.value) : null;
     },
   };

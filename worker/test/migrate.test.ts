@@ -14,7 +14,7 @@ describe('migrating', () => {
     signedInToFirebase('t', 'github:42');
     const browser = new Browser();
     expect(await browser.post('session/migrate', { idToken: 't' })).toMatchObject({ status: 200, body: { uid: 'github:42', provider: 'google', login: 'a@example.com' } });
-    expect(claimsOf(await browser.token())).toMatchObject({ sub: 'github:42', provider: 'google', login: 'a@example.com' });
+    expect(claimsOf(await browser.token())).toMatchObject({ sub: 'github:42', provider: 'google', login: '' });
   });
 
   it('refuses what the backend refuses, such as a token from the bridge', async () => {

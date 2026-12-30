@@ -20,13 +20,13 @@ function turnstile(change: Record<string, unknown> = {}, status = 200) {
   return asked;
 }
 
-async function post(browser: Browser, path: string, body: unknown, origin = ORIGIN) {
+async function post(browser: Browser, path: string, body: unknown, origin = ORIGIN, called = ORIGIN) {
   const headers = { Origin: origin, 'Content-Type': 'application/json', 'CF-Connecting-IP': browser.address, ...(browser.cookie ? { Cookie: browser.cookie } : {}) };
-  const response = await send(new Request(`${ORIGIN}/_attest/v1/${path}`, { method: 'POST', headers, body: JSON.stringify(body) }));
+  const response = await send(new Request(`${called}/_attest/v1/${path}`, { method: 'POST', headers, body: JSON.stringify(body) }));
   return { status: response.status, body: (await response.json()) as Record<string, string> };
 }
 const nonceFor = async (browser: Browser, body: unknown = { clientId }) => (await post(browser, 'nonce', body)).body.nonce!;
-const attest = (browser: Browser, nonce: string, change: Record<string, unknown> = {}) => post(browser, 'token', { token: `proof-${nonce}`, nonce, clientId, ...change });
+const attest = (browser: Browser, nonce: string, change: Record<string, unknown> = {}) => post(browser, 'token', { turnstileToken: `proof-${nonce}`, nonce, clientId, ...change });
 
 describe('an attestation', () => {
   it('names the user if there is a session, and nobody if not', async () => {
@@ -84,6 +84,17 @@ describe('an attestation', () => {
     expect((await attest(browser, await nonceFor(browser))).status).toBe(503);
     turnstile({ success: false, 'error-codes': ['invalid-input-secret'] });
     expect((await attest(browser, await nonceFor(browser))).status).toBe(503);
+  });
+
+  it('works on the kiosks, for the page of the kiosk that was called', async () => {
+    const [kiosk, asked] = ['https://kiosk.test', turnstile()];
+    const { nonce } = (await post(new Browser(), 'nonce', { clientId }, kiosk, kiosk)).body;
+    expect((await post(new Browser(), 'token', { turnstileToken: `proof-${nonce}`, nonce, clientId }, kiosk, kiosk)).status).toBe(200);
+    expect(asked).toHaveLength(1);
+    expect((await post(new Browser(), 'nonce', { clientId }, ORIGIN, kiosk)).status).toBe(403);
+    expect((await post(new Browser(), 'nonce', { clientId }, 'https://other.test', 'https://other.test')).status).toBe(404);
+    const elsewhere = await send(new Request(`${kiosk}/_identity/v1/token`, { method: 'POST', headers: { Origin: kiosk, 'Content-Type': 'application/json' }, body: '{"audience":"api"}' }));
+    expect(elsewhere.status).toBe(404);
   });
 
   it('is only for our own page, and needs an id without a session', async () => {

@@ -2,7 +2,7 @@
 import { reset } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { directoryOf } from '../src/objects';
-import { askAs, Browser, claimsOf, DAY, doc, env, freshWorld, nowS, pass, serviceCall, serviceToken, signedByOwner, signedIn } from './lib/harness';
+import { askAs, Browser, claimsOf, DAY, doc, env, freshWorld, nowS, pass, serviceCall, serviceToken, sha256, signedByOwner, signedIn } from './lib/harness';
 
 freshWorld();
 beforeEach(() => reset());
@@ -13,11 +13,11 @@ const rows = {
 };
 const IDS = ['github:42', 'google:5', 'google:117'];
 
-const manifest = (verb: string, ids: string[], change: Record<string, unknown> = {}) => {
-  const { tenant: _, ...rest } = doc({ verb, ids, time: nowS(), ...change });
+const manifest = async (verb: string, ids: string[], change: Record<string, unknown> = {}, sent: unknown = rows) => {
+  const { tenant: _, ...rest } = doc({ verb, ids, sha256: await sha256(JSON.stringify(sent)), time: nowS(), ...change });
   return signedByOwner('ir-manifest', rest);
 };
-const run = async (verb: string, ids: string[], request: Record<string, unknown>) => askAs('importer', verb, 'public', { request: { ...request, manifest: await manifest(verb, ids) } });
+const run = async (verb: string, ids: string[], request: Record<string, unknown>) => askAs('importer', verb, 'public', { request: { ...request, manifest: await manifest(verb, ids, {}, request.rows ?? request.uidsWithData ?? null) } });
 const phase = (to: string, uidsWithData?: string[]) => run('import-phase', [to], { phase: to, uidsWithData });
 const imported = { accounts: 2, links: 1, conflicts: [], conflictCount: 0 };
 
@@ -87,6 +87,10 @@ describe('the manifest', () => {
     expect(await send(await manifest('import-identity-delta', IDS))).toBe(403);
     expect(await send(await manifest('import-identity', IDS, { env: 'production' }))).toBe(403);
     expect(await send(await manifest('import-identity', IDS, { iss: 'https://example.com' }))).toBe(403);
+    // The same uids, but another one gets the account.
+    const swapped = { ...rows, links: [{ secondaryUid: 'google:5', primaryUid: 'github:42', createdAtMs: 3 }] };
+    expect(await send(await manifest('import-identity', IDS, {}, swapped))).toBe(403);
+    expect(await send(await manifest('import-identity', IDS, { sha256: undefined }))).toBe(403);
     const old = await manifest('import-identity', IDS);
     pass(DAY + 1_000);
     expect(await send(old)).toBe(403);

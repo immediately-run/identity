@@ -30,6 +30,8 @@ export interface Env {
   OWNER_KEYS: string[];
   /** The Access application in front of the admin route. Without one, the route refuses everything. */
   ACCESS: { issuer: string; audience: string; emails: string[]; keys: (JsonWebKey & { kid: string })[] };
+  /** The kiosks, which `host` serves too. They get attestations, and nothing else from here (R-ID-3). */
+  KIOSK_ORIGINS: string[];
   /** The hostname of the page that runs Turnstile (§8). */
   ATTEST_HOSTNAME: string;
 

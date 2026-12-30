@@ -30,6 +30,7 @@ export async function approve(request: Request, env: Env): Promise<Response> {
   const { codeChallenge, redirectUri, state } = await bodyOf(request);
   if (typeof codeChallenge !== 'string' || !CHALLENGE.test(codeChallenge) || !isState(state) || portOf(redirectUri) === null) throw refuse('invalid');
   const { uid, session } = await mustHaveSession(request, env);
+  await limit(env, `cli-approve:${uid}`, 5);
   const code = randomId(32);
   const value: Code = { uid, sid: session.sid, codeChallenge, redirectUri: redirectUri as string };
   await orUnavailable(onceOf(env, 'cli', await sha256(code)).put(value, Date.now() + CODE_LIFE_MS));
@@ -40,7 +41,7 @@ export async function approve(request: Request, env: Env): Promise<Response> {
 /** For the program itself, which has no origin and no cookie. */
 export async function token(request: Request, env: Env): Promise<Response> {
   const { code, codeVerifier, redirectUri } = await bodyOf(request);
-  await limit(env, `cli:${await addressOf(request, env)}`, 30);
+  await limit(env, `cli:${await addressOf(request, env)}`, 10);
   if (typeof code !== 'string' || !CHALLENGE.test(code)) throw refuse('invalid');
   // Taken before anything is compared: a wrong try uses the code up too.
   const made = (await orUnavailable(onceOf(env, 'cli', await sha256(code)).take())) as Code | null;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { keyRing, serviceVerifier, signAnswer, signingKey } from '@immediately-run/edge-auth';
-import { isClean, main, planOf, readExport, run } from './identity-import.mjs';
+import { digestOf, isClean, main, planOf, readExport, run } from './identity-import.mjs';
 
 const lines = (...rows) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 const WHOLE = lines(
@@ -73,7 +73,7 @@ test('it prints a manifest, and says how it is used', async () => {
   const said = [];
   assert.equal(await main(['manifest', 'switch', '--origin', 'https://x.test', '--env', 'staging'], (l) => said.push(l)), 0);
   const { time, ...doc } = JSON.parse(said[0]);
-  assert.deepEqual(doc, { env: 'staging', iss: 'https://x.test/_identity', verb: 'import-phase', ids: ['switched'] });
+  assert.deepEqual(doc, { env: 'staging', iss: 'https://x.test/_identity', verb: 'import-phase', ids: ['switched'], sha256: digestOf({}) });
   assert.ok(Math.abs(time - Date.now() / 1000) < 5);
   assert.equal(await main(['run', 'switch', '--origin', 'https://x.test', '--env', 'staging'], (l) => said.push(l)), 2);
   assert.equal(await main([], (l) => said.push(l)), 2);
