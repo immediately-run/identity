@@ -1,0 +1,24 @@
+{
+  "name": "@immediately-run/identity",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "The identity Worker (IDENTITY_SPEC): sessions, sign-in, tokens and account links.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc && tsc -p test/ported",
+    "test": "vitest run",
+    "bundle": "wrangler deploy --dry-run --outdir dist"
+  },
+  "dependencies": {
+    "@immediately-run/edge-auth": "0.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.4.1",
+    "@cloudflare/workers-types": "^5.20261013.1",
+    "@types/node": "^22.20.5",
+    "typescript": "^5.9.3",
+    "vitest": "4.1.11",
+    "wrangler": "^4.150.0"
+  }
+}

@@ -1,0 +1,103 @@
+# The identity Worker (IDENTITY_SPEC). README.md lists the secrets, which are never in this file.
+#
+# It has no route: `host` reaches it over a service binding, and nobody else can (R-ID-3). The top
+# level is for the tests and `wrangler dev`, and is never deployed.
+name = "identity-dev"
+main = "src/worker.ts"
+compatibility_date = "2026-09-01"
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = false
+preview_urls = false
+
+# Inherited by every environment.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SessionObject", "DirectoryObject", "LimiterObject"]
+
+[[durable_objects.bindings]]
+name = "SESSION"
+class_name = "SessionObject"
+
+[[durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "DirectoryObject"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[vars]
+JURISDICTION = ""
+ORIGIN = "https://immediately.test"
+REDIRECT_ORIGINS = ["https://immediately.test"]
+BACKEND_URL = "https://backend.test"
+CALLER_KEYS = {}
+OTHER_USER_KEYS = []
+
+[env.staging]
+name = "identity-staging"
+workers_dev = false
+preview_urls = false
+
+# No invocation logs: they hold the request's headers, and so the cookie.
+[env.staging.observability]
+enabled = true
+head_sampling_rate = 1
+
+[env.staging.observability.logs]
+enabled = true
+invocation_logs = false
+
+[[env.staging.durable_objects.bindings]]
+name = "SESSION"
+class_name = "SessionObject"
+
+[[env.staging.durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "DirectoryObject"
+
+[[env.staging.durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[env.staging.vars]
+JURISDICTION = "eu"
+ORIGIN = "https://staging.immediately.run"
+REDIRECT_ORIGINS = ["https://staging.immediately.run", "https://local.immediately.run"]
+# The operator fills these in: the backend's own address, and the public key of each caller.
+BACKEND_URL = ""
+CALLER_KEYS = {}
+OTHER_USER_KEYS = []
+
+[env.production]
+name = "identity"
+workers_dev = false
+preview_urls = false
+
+[env.production.observability]
+enabled = true
+head_sampling_rate = 1
+
+[env.production.observability.logs]
+enabled = true
+invocation_logs = false
+
+[[env.production.durable_objects.bindings]]
+name = "SESSION"
+class_name = "SessionObject"
+
+[[env.production.durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "DirectoryObject"
+
+[[env.production.durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[env.production.vars]
+JURISDICTION = "eu"
+ORIGIN = "https://immediately.run"
+REDIRECT_ORIGINS = ["https://immediately.run"]
+BACKEND_URL = ""
+CALLER_KEYS = {}
+OTHER_USER_KEYS = []
