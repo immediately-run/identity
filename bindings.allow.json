@@ -1,0 +1,131 @@
+{
+  "configs": {
+    "worker/wrangler.toml": {
+      "name": "identity-dev",
+      "main": "src/worker.ts",
+      "compatibility_date": "2026-09-01",
+      "compatibility_flags": [
+        "global_fetch_strictly_public"
+      ],
+      "workers_dev": false,
+      "preview_urls": false,
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": [
+            "SessionObject",
+            "DirectoryObject",
+            "LimiterObject"
+          ]
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "SESSION",
+            "class_name": "SessionObject"
+          },
+          {
+            "name": "DIRECTORY",
+            "class_name": "DirectoryObject"
+          },
+          {
+            "name": "LIMITER",
+            "class_name": "LimiterObject"
+          }
+        ]
+      },
+      "vars": {
+        "JURISDICTION": "",
+        "ORIGIN": "https://immediately.test",
+        "REDIRECT_ORIGINS": [
+          "https://immediately.test"
+        ],
+        "BACKEND_URL": "https://backend.test",
+        "CALLER_KEYS": {},
+        "OTHER_USER_KEYS": []
+      },
+      "env": {
+        "staging": {
+          "name": "identity-staging",
+          "workers_dev": false,
+          "preview_urls": false,
+          "observability": {
+            "enabled": true,
+            "head_sampling_rate": 1,
+            "logs": {
+              "enabled": true,
+              "invocation_logs": false
+            }
+          },
+          "durable_objects": {
+            "bindings": [
+              {
+                "name": "SESSION",
+                "class_name": "SessionObject"
+              },
+              {
+                "name": "DIRECTORY",
+                "class_name": "DirectoryObject"
+              },
+              {
+                "name": "LIMITER",
+                "class_name": "LimiterObject"
+              }
+            ]
+          },
+          "vars": {
+            "JURISDICTION": "eu",
+            "ORIGIN": "https://staging.immediately.run",
+            "REDIRECT_ORIGINS": [
+              "https://staging.immediately.run",
+              "https://local.immediately.run"
+            ],
+            "BACKEND_URL": "",
+            "CALLER_KEYS": {},
+            "OTHER_USER_KEYS": []
+          }
+        },
+        "production": {
+          "name": "identity",
+          "workers_dev": false,
+          "preview_urls": false,
+          "observability": {
+            "enabled": true,
+            "head_sampling_rate": 1,
+            "logs": {
+              "enabled": true,
+              "invocation_logs": false
+            }
+          },
+          "durable_objects": {
+            "bindings": [
+              {
+                "name": "SESSION",
+                "class_name": "SessionObject"
+              },
+              {
+                "name": "DIRECTORY",
+                "class_name": "DirectoryObject"
+              },
+              {
+                "name": "LIMITER",
+                "class_name": "LimiterObject"
+              }
+            ]
+          },
+          "vars": {
+            "JURISDICTION": "eu",
+            "ORIGIN": "https://immediately.run",
+            "REDIRECT_ORIGINS": [
+              "https://immediately.run"
+            ],
+            "BACKEND_URL": "",
+            "CALLER_KEYS": {},
+            "OTHER_USER_KEYS": []
+          }
+        }
+      }
+    }
+  }
+}
