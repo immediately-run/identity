@@ -7,6 +7,8 @@ import { type Callee, type Caller, SERVICE_LIFE_S, type ServiceToken, signServic
 import type { Liveness } from './user.js';
 
 const TYP = 'ir-answer+jwt';
+/** An answer may hold a list, so the limit for tokens is too low for it. */
+const MAX_ANSWER_BYTES = 256 * 1024;
 
 /** The answer to the call that `question` made. */
 export async function signAnswer(
@@ -68,7 +70,7 @@ export async function openAnswer(reply: string, asked: Question & { caller: Call
 }
 
 async function openAnswerJws(reply: string, keys: KeyRing, budget: Budget): Promise<Record<string, unknown>> {
-  const opened = await openJws(reply, TYP, pinnedKeys(keys), budget);
+  const opened = await openJws(reply, TYP, pinnedKeys(keys), budget, MAX_ANSWER_BYTES);
   if (!opened.ok) throw new Error('not an answer');
   return opened.claims;
 }

@@ -13,9 +13,9 @@ const ES256 = { name: 'ECDSA', hash: 'SHA-256' } as const;
 export type Claims = Record<string, unknown>;
 
 /** Rows 1 to 4: there is a token, it is one of ours by its shape, and a known key signed it. */
-export async function openJws(token: unknown, typ: string, keys: KeySource, budget: Budget): Promise<Outcome<{ kid: string; claims: Claims }>> {
+export async function openJws(token: unknown, typ: string, keys: KeySource, budget: Budget, maxBytes: number = MAX_TOKEN_BYTES): Promise<Outcome<{ kid: string; claims: Claims }>> {
   if (token === undefined || token === null || token === '') return AUTH_REQUIRED;
-  if (typeof token !== 'string' || token.length > MAX_TOKEN_BYTES) return FORBIDDEN;
+  if (typeof token !== 'string' || token.length > maxBytes) return FORBIDDEN;
   const [head, body, mark, ...rest] = token.split('.');
   if (!head || !body || !mark || rest.length > 0) return FORBIDDEN;
   const headBytes = fromBase64Url(head);

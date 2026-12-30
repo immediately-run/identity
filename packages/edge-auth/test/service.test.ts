@@ -100,6 +100,11 @@ describe('a signed answer', () => {
     expect(await open(await signAnswer(await signer(), question, { live: true }))).toEqual({ live: true });
   });
 
+  it('may be longer than a token', async () => {
+    const list = Array.from({ length: 200 }, (_, i) => `google:${i}`.padEnd(40, '0'));
+    expect(await open(await signAnswer(await signer(), question, list))).toEqual(list);
+  });
+
   it.each([
     ['another question', { jti: randomId() }],
     ['another service', { caller: 'api' as const }],
